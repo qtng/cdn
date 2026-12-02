@@ -1,8 +1,19 @@
 #!/bin/bash
 # One-time setup on the Mac: Python env, FontDiffuser code, pretrained weights, fonts. Everything from public sources.
+if [ -n "$ZSH_VERSION" ] || [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  echo "Bitte mit 'bash setup.sh' ausführen, nicht mit '. setup.sh' oder 'source'."; return 1 2>/dev/null || exit 1
+fi
 set -e
-cd "$(dirname "$0")"
-PY=$(command -v python3.12 || command -v python3.11 || command -v python3)
+cd "$(dirname "${BASH_SOURCE[0]}")"
+echo "working in: $(pwd)"
+PY=""
+for v in 3.12 3.11; do
+  command -v pyenv >/dev/null && p=$(pyenv root)/versions/$(pyenv versions --bare | grep -E "^$v(\.|$)" | tail -1)/bin/python3 && [ -x "$p" ] && PY=$p && break
+  command -v python$v >/dev/null && python$v --version >/dev/null 2>&1 && PY=$(command -v python$v) && break
+done
+if [ -z "$PY" ]; then
+  echo "Python 3.12 oder 3.11 nicht gefunden (PyTorch unterstützt neuere Versionen evtl. noch nicht). Z. B.: pyenv install 3.12"; exit 1
+fi
 echo "python: $PY $($PY --version)"
 [ -d env ] || $PY -m venv env
 . env/bin/activate
