@@ -25,7 +25,7 @@ def main():
         big = im.resize((im.width * S, im.height * S), Image.BICUBIC).filter(ImageFilter.GaussianBlur(args.blur * S / 4))
         bm = np.asarray(big) < 128                      # True = ink
         Image.fromarray(np.where(bm, 0, 255).astype(np.uint8)).resize((args.size, args.size), Image.LANCZOS).save(args.out / "png" / p.name)
-        path = potrace.Bitmap(bm).trace(turdsize=8, alphamax=1.0, opttolerance=0.4)
+        path = potrace.Bitmap(~bm).trace(turdsize=8, alphamax=1.0, opttolerance=0.4)
         h, w = bm.shape; parts = []
         for curve in path:
             s = curve.start_point; d = f"M{s.x:.1f},{s.y:.1f}"
