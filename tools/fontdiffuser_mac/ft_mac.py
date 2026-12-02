@@ -7,11 +7,13 @@ Resumes automatically from ckpt_ft/ (or from Kaggle stage output copied there)."
 import os, sys, time, random, json, types, argparse, datetime
 H = os.path.dirname(os.path.abspath(__file__))
 os.environ.setdefault('PYTORCH_ENABLE_MPS_FALLBACK', '1')
+os.environ.setdefault('PYTORCH_MPS_HIGH_WATERMARK_RATIO', '0.5')   # GPU may use at most ~50% of RAM; errors instead of freezing the Mac
 ap = argparse.ArgumentParser()
 ap.add_argument('--bench', action='store_true'); ap.add_argument('--stop-at'); ap.add_argument('--minutes', type=float)
-ap.add_argument('--amp', default='bf16', choices=['none', 'bf16']); ap.add_argument('--batch', type=int, default=16)
+ap.add_argument('--amp', default='bf16', choices=['none', 'bf16']); ap.add_argument('--batch', type=int, default=4)
+ap.add_argument('--accum', type=int, default=4, help='gradient accumulation: effective batch = batch * accum')
 ap.add_argument('--lr', type=float, default=2e-5); ap.add_argument('--ckpt-every', type=float, default=30)
-ap.add_argument('--workers', type=int, default=4); ap.add_argument('--preview-n', type=int, default=0, help='limit previews (testing)')
+ap.add_argument('--workers', type=int, default=2); ap.add_argument('--preview-n', type=int, default=0, help='limit previews (testing)')
 A = ap.parse_args()
 WARMUP, DROP_PROB, OFFSET_COEF, SEED = 500, 0.1, 0.5, 123
 
@@ -117,7 +119,7 @@ def main():
     if A.preview_n: items = items[:A.preview_n]
 
     def train_steps(step, n_or_deadline, amp, bench=False):
-        losses = []; t0 = time.time(); last_ck = time.time(); n = 0
+        losses = []; t0 = time.time(); last_ck = time.time(); n = 0; micro = [0]; opt.zero_grad(set_to_none=True)
         while (n < n_or_deadline) if bench else (n_or_deadline is None or time.time() < n_or_deadline):
             model.train()
             content, style, target = [x.to(dev) for x in next(dl)]
@@ -133,9 +135,11 @@ def main():
                 pred, off = model(x_t=x_t, timesteps=t, style_images=style, content_images=content,
                                   content_encoder_downsample_size=args.content_encoder_downsample_size)
             loss = F.mse_loss(pred.float(), noise.float()) + OFFSET_COEF * off.float() / 2
-            opt.zero_grad(set_to_none=True); loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step()
-            step += 1; n += 1; losses.append(loss.item())
+            (loss / A.accum).backward(); micro[0] += 1; losses.append(loss.item())
+            if micro[0] % A.accum: continue          # accumulate A.accum micro-batches = one optimizer step
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step(); opt.zero_grad(set_to_none=True)
+            step += 1; n += 1
+            if bench and n % 5 == 0: print(f'  bench step {n}', flush=True)
             if n == 10 and bench: sync(); t0 = time.time()   # skip warm-up steps in timing
             if not bench and step % 100 == 0:
                 print(f'{time.strftime("%H:%M:%S")} step {step} loss {np.mean(losses[-100:]):.4f} lr {lr:.2e} '
@@ -149,11 +153,12 @@ def main():
         res = {}
         for name, amp in (('fp32', False), ('bf16', True)):
             try:
-                _, rate, l = train_steps(0, 60, amp, bench=True)
-                res[name] = rate; print(f'BENCH train {name}: {rate:.2f} it/s (batch {A.batch}), loss {np.mean(l[-20:]):.4f}', flush=True)
+                torch.mps.empty_cache(); _, rate, l = train_steps(0, 30, amp, bench=True)
+                res[name] = rate; print(f'BENCH train {name}: {rate:.3f} steps/s (effective batch {A.batch * A.accum}), loss {np.mean(l[-20:]):.4f}, '
+                      f'GPU mem {torch.mps.driver_allocated_memory() / 1e9:.1f} GB', flush=True)
             except Exception as e:
                 print(f'BENCH train {name} failed: {str(e)[:300]}', flush=True)
-        res['gen_s_per_glyph'] = preview(None, items[:10])
+        torch.mps.empty_cache(); res['gen_s_per_glyph'] = preview(None, items[:10])
         res['mem_GB'] = torch.mps.driver_allocated_memory() / 1e9 if dev == 'mps' else None
         print('BENCH', json.dumps(res), flush=True)
         return
