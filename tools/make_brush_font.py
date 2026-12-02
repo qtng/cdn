@@ -10,7 +10,7 @@ from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.pens.reverseContourPen import ReverseContourPen
 import numpy as np
-SVGDIR=sys.argv[1]; WD='/home/user/fd_work/'; OUT=sys.argv[2]
+SVGDIR=sys.argv[1]; WD='/home/user/fd_work/'; OUT=sys.argv[2]; GAP=float(sys.argv[3]) if len(sys.argv)>3 else None  # half-gap in em; None = old behaviour
 mapj=pickle.load(open(WD+'mapj.pkl','rb')); tab=pickle.load(open(WD+'pairtab.pkl','rb'))
 tt=TTFont(WD+'pen.ttf'); go=tt.getGlyphOrder()
 SX,TX,SY,TY=0.114205,7.1477,0.114076,101.1154
@@ -56,6 +56,8 @@ def draw(pen,j,dx):
         if flip:
             rr=RecordingPen(); rp.replay(ReverseContourPen(rr)); rp=rr
         rp.replay(TransformPen(pen,(1,0,0,1,dx,0)))
+def hx(j):
+    P=np.array([p for c,_ in halves[j] for p in pts(c)]);return P[:,0].min(),P[:,0].max()
 B=0xF0000; J=40266
 newnames=[];glyf=tt['glyf'];hmtx=tt['hmtx'];vmtx=tt['vmtx']
 vref=vmtx[go[38864]]
@@ -65,7 +67,11 @@ for a in range(22):
         name=f'qpair_{a}_{b}'
         pen=TTGlyphPen(None)
         cp=Cu2QuPen(pen,1.0,reverse_direction=False)
-        draw(cp,a,-500); draw(cp,b,0)
+        if GAP is None: dxa,dxb=-500,0
+        else:
+            dxa=500-GAP-hx(a)[1]; dxb=500+GAP-hx(b)[0]   # inner edges 2*GAP apart, around x=500
+            c=500-((hx(a)[0]+dxa)+(hx(b)[1]+dxb))/2; dxa+=c; dxb+=c   # centre the pair in the 1000 cell
+        draw(cp,a,dxa); draw(cp,b,dxb)
         g=pen.glyph(); g.recalcBounds(glyf) if hasattr(g,'recalcBounds') else None
         glyf.glyphs[name]=g; newnames.append(name)
         hmtx.metrics[name]=(1000,int(g.xMin) if g.numberOfContours else 0)
