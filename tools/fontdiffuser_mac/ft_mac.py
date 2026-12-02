@@ -15,11 +15,16 @@ ap.add_argument('--workers', type=int, default=4); ap.add_argument('--preview-n'
 A = ap.parse_args()
 WARMUP, DROP_PROB, OFFSET_COEF, SEED = 500, 0.1, 0.5, 123
 
-k = types.ModuleType('kornia'); ka = types.ModuleType('kornia.augmentation'); k.augmentation = ka   # only needed for SCR
-sys.modules.setdefault('kornia', k); sys.modules.setdefault('kornia.augmentation', ka)
+import importlib.machinery
+def stub(name, **attrs):   # kornia / info_nce are only needed for SCR training; stub them if not installed
+    m = types.ModuleType(name); m.__spec__ = importlib.machinery.ModuleSpec(name, None); m.__dict__.update(attrs)
+    sys.modules[name] = m; return m
+try: import kornia.augmentation  # noqa
+except ImportError:
+    stub('kornia', augmentation=stub('kornia.augmentation'))
 try: import info_nce  # noqa
 except ImportError:
-    m = types.ModuleType('info_nce'); m.InfoNCE = object; sys.modules['info_nce'] = m
+    stub('info_nce', InfoNCE=object)
 sys.path.insert(0, H + '/FontDiffuser'); sys.path.insert(0, H)
 import numpy as np, torch, torch.nn.functional as F
 import torchvision.transforms as T
