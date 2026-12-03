@@ -1,9 +1,9 @@
-# Generate 96px TW-Kai glyphs on CPU with FontDiffuser step 8316, Jigmo content, seed 7 (same start noise as the Kaggle runs).
+# Generate 96px TW-Kai glyphs on CPU with fine-tuned FontDiffuser (FD_STEP, default 14705), Jigmo content, seed 7 (same start noise as the Kaggle runs).
 # usage: gen_cpu.py <list file "<block> <cp>" per line> <repo dir> <branch>
-# Writes <repo>/results/fdgen/<cp>.png; every PUSH_EVERY glyphs commits and pushes to <branch>. Skips glyphs already present.
+# Writes <repo>/results/fdgen<step>/<cp>.png; every PUSH_EVERY glyphs commits and pushes to <branch>. Skips glyphs already present.
 import os, sys, time, types, subprocess, torch
 LIST, REPO, BRANCH = sys.argv[1], sys.argv[2], sys.argv[3]
-W = os.environ.get('FDW', os.path.expanduser('~/fdwork')); PUSH_EVERY = 20
+W = os.environ.get('FDW', os.path.expanduser('~/fdwork')); PUSH_EVERY = 20; STEP = os.environ.get('FD_STEP', '14705')
 sys.path.insert(0, f'{W}/FontDiffuser')
 for m in ['kornia', 'kornia.augmentation']:
     if m not in sys.modules:
@@ -14,21 +14,22 @@ from PIL import Image
 from src import FontDiffuserModelDPM, FontDiffuserDPMPipeline, build_unet, build_style_encoder, build_content_encoder, build_ddpm_scheduler
 from configs.fontdiffuser import get_parser
 torch.set_num_threads(int(os.environ.get('FD_THREADS', os.cpu_count() or 4)))
-OUT = f'{REPO}/results/fdgen'; os.makedirs(OUT, exist_ok=True)
+OUT = f'{REPO}/results/fdgen{STEP}'; os.makedirs(OUT, exist_ok=True)
 items = [l.split()[1] for l in open(LIST).read().splitlines() if l.strip()]
 args = get_parser().parse_args([]); args.style_image_size = (96, 96); args.content_image_size = (96, 96)
 tf = T.Compose([T.Resize((96, 96), interpolation=T.InterpolationMode.BILINEAR), T.ToTensor(), T.Normalize([0.5], [0.5])])
 style = tf(Image.open(f'{W}/gc/ft_style.png').convert('RGB'))[None]
-ck = f'{W}/ckpt'
+ck = f'{W}/ckpt{STEP}'
+import json; assert str(json.load(open(f'{ck}/state.json'))['step']) == STEP, 'wrong checkpoint'; print('checkpoint', STEP, flush=True)
 unet = build_unet(args=args); unet.load_state_dict(torch.load(f'{ck}/unet.pth', map_location='cpu'))
 se = build_style_encoder(args=args); se.load_state_dict(torch.load(f'{ck}/style_encoder.pth', map_location='cpu'))
 ce = build_content_encoder(args=args); ce.load_state_dict(torch.load(f'{ck}/content_encoder.pth', map_location='cpu'))
 pipe = FontDiffuserDPMPipeline(model=FontDiffuserModelDPM(unet=unet, style_encoder=se, content_encoder=ce).eval(), ddpm_train_scheduler=build_ddpm_scheduler(args),
                                model_type=args.model_type, guidance_type=args.guidance_type, guidance_scale=args.guidance_scale)
 def push(n):
-    subprocess.run(['git', '-C', REPO, 'add', 'results/fdgen'], check=False)
+    subprocess.run(['git', '-C', REPO, 'add', f'results/fdgen{STEP}'], check=False)
     if subprocess.run(['git', '-C', REPO, 'diff', '--cached', '--quiet']).returncode == 0: return
-    subprocess.run(['git', '-C', REPO, 'commit', '-q', '-m', f'fdgen: {n} glyphs from {os.path.basename(LIST)}'], check=False)
+    subprocess.run(['git', '-C', REPO, 'commit', '-q', '-m', f'fdgen{STEP}: {n} glyphs from {os.path.basename(LIST)}'], check=False)
     for i in range(4):
         if subprocess.run(['git', '-C', REPO, 'push', '-q', '-u', 'origin', BRANCH]).returncode == 0: print('pushed', n, flush=True); return
         time.sleep(2 ** (i + 1))
