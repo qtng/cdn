@@ -13,3 +13,8 @@ Generates the remaining 2,124 missing TW-Kai glyphs as 96 px PNGs on CPU, split 
    so it can simply be restarted after a container restart. Ends with `DONE`.
 
 Seed 7 for every glyph, same start noise as the Kaggle runs. ESRGAN upscaling is done later on Kaggle.
+
+## Variants for faulty glyphs
+
+`FD_SEEDS=101,102,103` makes `gen_cpu.py` generate one image per seed and write `results/fdvar14705/<cp>/s<seed>.png`
+(same start noise per seed as the Kaggle kernel `gen3`). `list_var.txt` holds the 395 faulty glyphs (`ai/khaiphong/bads_all.json`), in reverse order.
